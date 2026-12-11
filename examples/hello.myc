@@ -1,0 +1,12 @@
+// 第一版词法测试
+fn main() -> int {
+    let x = 42;
+    let y = 3.14;
+    let s = "hello\nworld";
+    // 运算符
+    if (x >= 10 && x != 0) {
+        return x + 1 * 2 - 3 / 4 % 5;
+    } else {
+        return 0;
+    }
+}

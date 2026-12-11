@@ -17,3 +17,8 @@ npm-debug.log*
 .idea/
 *.swp
 releases/
+*.o
+*.s
+*.ll
+compile_commands.json
+.cache/
