@@ -10,7 +10,13 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 # 公共头文件
 include_directories(${CMAKE_SOURCE_DIR}/include)
 
+if (MSVC)
+    add_compile_options(/utf-8)
+endif()
+
 # 本阶段只接入 support 和 lexer
 add_subdirectory(src/support)
 add_subdirectory(src/frontend/lexer)
+add_subdirectory(src/frontend/parser)
+add_subdirectory(src/frontend/sema)
 add_subdirectory(src)          # 临时验证程序

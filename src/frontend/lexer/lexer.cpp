@@ -42,6 +42,7 @@ const char* tokenKindName(TokenKind kind) {
         case TokenKind::LBrace:    return "{";
         case TokenKind::RBrace:    return "}";
         case TokenKind::Comma:     return ",";
+        case TokenKind::Colon:     return ":";
         case TokenKind::Semicolon: return ";";
         case TokenKind::Arrow:     return "->";
         case TokenKind::EndOfFile: return "<eof>";
@@ -239,6 +240,7 @@ void Lexer::scanOperatorOrPunct(Token& tok) {
         case '{': tok.kind = TokenKind::LBrace; return;
         case '}': tok.kind = TokenKind::RBrace; return;
         case ',': tok.kind = TokenKind::Comma; return;
+        case ':': tok.kind = TokenKind::Colon; return;
         case ';': tok.kind = TokenKind::Semicolon; return;
         default:
             diag_.report(DiagLevel::Error, tok.loc,

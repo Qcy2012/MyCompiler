@@ -49,6 +49,7 @@ enum class TokenKind {
     LBrace,    // {
     RBrace,    // }
     Comma,     // ,
+    Colon,     // :
     Semicolon, // ;
     Arrow,     // ->
 

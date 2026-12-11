@@ -1,4 +1,4 @@
-add_executable(lexer_demo
+add_executable(sema_demo
     main.cpp
 )
-target_link_libraries(lexer_demo PRIVATE myc_lexer)
+target_link_libraries(sema_demo PRIVATE myc_sema myc_parser myc_lexer)
