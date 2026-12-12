@@ -43,7 +43,7 @@ llvm_map_components_to_libnames(llvm_libs
     X86
 )
 
-# 显式列出我们需要的所有 LLVM 库
+# 列出需要的 LLVM 库
 set(llvm_libs
     LLVMCore
     LLVMSupport
@@ -55,10 +55,12 @@ set(llvm_libs
     LLVMX86Desc
     LLVMX86Info
     LLVMX86AsmParser
-    LLVMX86AsmPrinter
     LLVMX86Disassembler
-    LLVMX86Utils
-    LLVMX86TargetMachine
+    LLVMSelectionDAG
+    LLVMAsmPrinter
+    LLVMTransformUtils
+    LLVMAnalysis
+    LLVMScalarOpts
 )
 
 include_directories(${CMAKE_SOURCE_DIR}/include)
