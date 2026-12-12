@@ -1,12 +1,17 @@
 #include "frontend/lexer/lexer.h"
 #include "frontend/parser/parser.h"
 #include "frontend/sema/sema.h"
+#include "middle/codegen_ir/ir_gen.h"
 #include "support/diagnostics.h"
 #include "support/source_manager.h"
 
 #include <fstream>
 #include <iostream>
 #include <sstream>
+
+#include <llvm/IR/Module.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/raw_ostream.h>
 
 using namespace myc;
 
@@ -134,17 +139,47 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    for (auto& d : decls) {
-        if (d->kind == Decl::Kind::Function) {
-            auto* f = static_cast<FunctionDecl*>(d.get());
-            std::cout << "fn " << f->name << " (";
-            for (size_t i = 0; i < f->params.size(); ++i) {
-                if (i) std::cout << ", ";
-                std::cout << f->params[i].name;
-            }
-            std::cout << ")\n";
-            for (auto& s : f->body) dumpStmt(s.get(), 1);
-        }
+    // 生成 LLVM IR
+    IRGen irgen(diag);
+    auto module = irgen.generate(decls, argv[1]);
+    if (diag.hasError()) {
+        std::cerr << diag.errorCount() << " IR generation error(s)\n";
+        return 1;
     }
+
+    std::cout << "\n; === Generated LLVM IR ===\n";
+    module->print(llvm::outs(), nullptr);
+
+    // === 新增：将 IR 写入到文件 ===
+    std::string outPath = argv[1];
+    // 简单粗暴地把扩展名替换成 .ll
+    size_t dotPos = outPath.find_last_of('.');
+    if (dotPos != std::string::npos) {
+        outPath = outPath.substr(0, dotPos) + ".ll";
+    } else {
+        outPath += ".ll";
+    }
+
+    std::error_code EC;
+    llvm::raw_fd_ostream outFile(outPath, EC, llvm::sys::fs::OF_Text);
+    if (EC) {
+        std::cerr << "Could not open file: " << EC.message() << "\n";
+        return 1;
+    }
+    module->print(outFile, nullptr);
+    std::cout << "\n; === IR written to " << outPath << " ===\n";
+
+    // for (auto& d : decls) {
+    //     if (d->kind == Decl::Kind::Function) {
+    //         auto* f = static_cast<FunctionDecl*>(d.get());
+    //         std::cout << "fn " << f->name << " (";
+    //         for (size_t i = 0; i < f->params.size(); ++i) {
+    //             if (i) std::cout << ", ";
+    //             std::cout << f->params[i].name;
+    //         }
+    //         std::cout << ")\n";
+    //         for (auto& s : f->body) dumpStmt(s.get(), 1);
+    //     }
+    // }
     return 0;
 }

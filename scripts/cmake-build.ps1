@@ -1,2 +1,2 @@
-cmake -S . -B build
-cmake --build build
+cmake -S . -B build -DLLVM_DIR="D:/ProgramFiles/CodeLibraries/LLVM/build/lib/cmake/llvm"
+cmake --build build --config Release
