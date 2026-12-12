@@ -20,5 +20,6 @@ releases/
 *.o
 *.s
 *.ll
+*.exe
 compile_commands.json
 .cache/
