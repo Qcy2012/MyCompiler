@@ -4,6 +4,13 @@
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Verifier.h>
+#include <llvm/MC/TargetRegistry.h>
+#include <llvm/Support/TargetSelect.h>
+#include <llvm/Target/TargetMachine.h>
+#include <llvm/Target/TargetOptions.h>
+#include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
+#include <optional>
 
 namespace myc {
 
@@ -30,7 +37,30 @@ IRGen::~IRGen() = default;
 
 std::unique_ptr<llvm::Module> IRGen::generate(const std::vector<DeclPtr>& decls,
                                               const std::string& moduleName) {
+    // 初始化 LLVM 的本机架构（X86）
+    llvm::InitializeNativeTarget();
+    llvm::InitializeNativeTargetAsmPrinter();
+    llvm::InitializeNativeTargetAsmParser();
+
     module_ = std::make_unique<llvm::Module>(moduleName, *context_);
+
+    // 设置目标架构和 DataLayout
+    llvm::Triple triple(llvm::sys::getDefaultTargetTriple());
+    module_->setTargetTriple(triple);
+    
+    std::string targetError;
+    // 参数直接传 triple
+    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, targetError);
+    
+    if (target) {
+        llvm::TargetOptions opt;
+        auto RM = std::optional<llvm::Reloc::Model>();
+        // 参数直接传 triple
+        auto TM = target->createTargetMachine(triple, "generic", "", opt, RM);
+        module_->setDataLayout(TM->createDataLayout());
+    } else {
+        diag_.report(DiagLevel::Warning, "Could not find target: " + targetError);
+    }
 
     for (auto& d : decls) {
         if (d->kind == Decl::Kind::Function) {

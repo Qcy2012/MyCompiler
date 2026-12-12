@@ -2,6 +2,7 @@
 #include "frontend/parser/parser.h"
 #include "frontend/sema/sema.h"
 #include "middle/codegen_ir/ir_gen.h"
+#include "backend/llvm_backend/emit.h"
 #include "support/diagnostics.h"
 #include "support/source_manager.h"
 
@@ -147,27 +148,20 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    std::cout << "\n; === Generated LLVM IR ===\n";
-    module->print(llvm::outs(), nullptr);
-
-    // === 新增：将 IR 写入到文件 ===
+    // === 直接生成目标文件 .obj ===
     std::string outPath = argv[1];
-    // 简单粗暴地把扩展名替换成 .ll
     size_t dotPos = outPath.find_last_of('.');
     if (dotPos != std::string::npos) {
-        outPath = outPath.substr(0, dotPos) + ".ll";
+        outPath = outPath.substr(0, dotPos) + ".obj";
     } else {
-        outPath += ".ll";
+        outPath += ".obj";
     }
 
-    std::error_code EC;
-    llvm::raw_fd_ostream outFile(outPath, EC, llvm::sys::fs::OF_Text);
-    if (EC) {
-        std::cerr << "Could not open file: " << EC.message() << "\n";
+    if (!myc::emitObjectFile(module.get(), outPath)) {
+        std::cerr << "Failed to emit object file\n";
         return 1;
     }
-    module->print(outFile, nullptr);
-    std::cout << "\n; === IR written to " << outPath << " ===\n";
+    std::cout << "Object file written to: " << outPath << "\n";
 
     // for (auto& d : decls) {
     //     if (d->kind == Decl::Kind::Function) {
