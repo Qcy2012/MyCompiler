@@ -1,179 +1,143 @@
+#include "backend/llvm_backend/emit.h"
 #include "frontend/lexer/lexer.h"
 #include "frontend/parser/parser.h"
 #include "frontend/sema/sema.h"
 #include "middle/codegen_ir/ir_gen.h"
-#include "backend/llvm_backend/emit.h"
 #include "support/diagnostics.h"
 #include "support/source_manager.h"
+
+#include <llvm/IR/Module.h>
+#include <llvm/Support/raw_ostream.h>
 
 #include <fstream>
 #include <iostream>
 #include <sstream>
-
-#include <llvm/IR/Module.h>
-#include <llvm/Support/FileSystem.h>
-#include <llvm/Support/raw_ostream.h>
+#include <string>
 
 using namespace myc;
 
-static void printIndent(int n) { for (int i = 0; i < n; ++i) std::cout << "  "; }
+namespace {
 
-static void dumpExpr(const Expr* e, int indent);
-
-static void dumpStmt(const Stmt* s, int indent) {
-    printIndent(indent);
-    switch (s->kind) {
-        case Stmt::Kind::LetStmt: {
-            auto* l = static_cast<const LetStmt*>(s);
-            std::cout << "LetStmt " << l->name << "\n";
-            if (l->init) dumpExpr(l->init.get(), indent + 1);
-            break;
-        }
-        case Stmt::Kind::ReturnStmt: {
-            auto* r = static_cast<const ReturnStmt*>(s);
-            std::cout << "ReturnStmt\n";
-            if (r->value) dumpExpr(r->value.get(), indent + 1);
-            break;
-        }
-        case Stmt::Kind::IfStmt: {
-            auto* i = static_cast<const IfStmt*>(s);
-            std::cout << "IfStmt\n";
-            printIndent(indent + 1); std::cout << "cond:\n";
-            dumpExpr(i->cond.get(), indent + 2);
-            printIndent(indent + 1); std::cout << "then:\n";
-            for (auto& st : i->thenBody) dumpStmt(st.get(), indent + 2);
-            if (!i->elseBody.empty()) {
-                printIndent(indent + 1); std::cout << "else:\n";
-                for (auto& st : i->elseBody) dumpStmt(st.get(), indent + 2);
-            }
-            break;
-        }
-        case Stmt::Kind::WhileStmt: {
-            auto* w = static_cast<const WhileStmt*>(s);
-            std::cout << "WhileStmt\n";
-            printIndent(indent + 1); std::cout << "cond:\n";
-            dumpExpr(w->cond.get(), indent + 2);
-            for (auto& st : w->body) dumpStmt(st.get(), indent + 2);
-            break;
-        }
-        case Stmt::Kind::BlockStmt: {
-            auto* b = static_cast<const BlockStmt*>(s);
-            std::cout << "BlockStmt\n";
-            for (auto& st : b->body) dumpStmt(st.get(), indent + 1);
-            break;
-        }
-        case Stmt::Kind::ExprStmt: {
-            auto* e = static_cast<const ExprStmt*>(s);
-            std::cout << "ExprStmt\n";
-            dumpExpr(e->expr.get(), indent + 1);
-            break;
-        }
-    }
+void printUsage(const char* prog) {
+    std::cerr
+        << "Usage: " << prog << " <input.myc> [options]\n"
+        << "Options:\n"
+        << "  -o <path>       Write object file to <path> (default: input with .obj)\n"
+        << "  --emit-llvm     Also print generated LLVM IR to stdout\n"
+        << "  -h, --help      Show this help\n";
 }
 
-static void dumpExpr(const Expr* e, int indent) {
-    if (!e) return;
-    printIndent(indent);
-    switch (e->kind) {
-        case Expr::Kind::IntLit:
-            std::cout << "IntLit " << static_cast<const IntLitExpr*>(e)->value << "\n";
-            break;
-        case Expr::Kind::FloatLit:
-            std::cout << "FloatLit " << static_cast<const FloatLitExpr*>(e)->value << "\n";
-            break;
-        case Expr::Kind::StringLit:
-            std::cout << "StringLit\n";
-            break;
-        case Expr::Kind::BoolLit:
-            std::cout << "BoolLit " << (static_cast<const BoolLitExpr*>(e)->value ? "true" : "false") << "\n";
-            break;
-        case Expr::Kind::Ident:
-            std::cout << "Ident " << static_cast<const IdentExpr*>(e)->name << "\n";
-            break;
-        case Expr::Kind::Binary: {
-            auto* b = static_cast<const BinaryExpr*>(e);
-            std::cout << "Binary " << tokenKindName(b->op) << "\n";
-            dumpExpr(b->lhs.get(), indent + 1);
-            dumpExpr(b->rhs.get(), indent + 1);
-            break;
-        }
-        case Expr::Kind::Unary: {
-            auto* u = static_cast<const UnaryExpr*>(e);
-            std::cout << "Unary " << tokenKindName(u->op) << "\n";
-            dumpExpr(u->operand.get(), indent + 1);
-            break;
-        }
-        case Expr::Kind::Call: {
-            auto* c = static_cast<const CallExpr*>(e);
-            std::cout << "Call " << c->callee << "\n";
-            for (auto& a : c->args) dumpExpr(a.get(), indent + 1);
-            break;
-        }
-    }
+bool readFile(const std::string& path, std::string& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    out = ss.str();
+    return true;
 }
+
+std::string defaultOutputPath(const std::string& input) {
+    size_t dot = input.find_last_of('.');
+    if (dot == std::string::npos) return input + ".obj";
+    return input.substr(0, dot) + ".obj";
+}
+
+} // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) {
-        std::cerr << "usage: parser_demo <file.myc>\n";
+    std::string inputPath;
+    std::string outputPath;
+    bool emitLLVM = false;
+
+    // 1. 解析命令行
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "-h" || arg == "--help") {
+            printUsage(argv[0]);
+            return 0;
+        } else if (arg == "--emit-llvm") {
+            emitLLVM = true;
+        } else if (arg == "-o") {
+            if (i + 1 >= argc) {
+                std::cerr << "error: -o requires a path argument\n";
+                return 1;
+            }
+            outputPath = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "error: unknown option '" << arg << "'\n";
+            printUsage(argv[0]);
+            return 1;
+        } else {
+            if (!inputPath.empty()) {
+                std::cerr << "error: multiple input files are not supported\n";
+                return 1;
+            }
+            inputPath = arg;
+        }
+    }
+
+    if (inputPath.empty()) {
+        printUsage(argv[0]);
         return 1;
     }
-    std::ifstream in(argv[1], std::ios::binary);
-    if (!in) { std::cerr << "cannot open: " << argv[1] << "\n"; return 1; }
-    std::stringstream ss; ss << in.rdbuf();
-    std::string source = ss.str();
+    if (outputPath.empty()) {
+        outputPath = defaultOutputPath(inputPath);
+    }
+
+    // 2. 读取源文件
+    std::string source;
+    if (!readFile(inputPath, source)) {
+        std::cerr << "error: cannot open input file '" << inputPath << "'\n";
+        return 1;
+    }
 
     SourceManager sm;
-    uint32_t fileId = sm.addFile(argv[1], source);
+    uint32_t fileId = sm.addFile(inputPath, source);
     Diagnostics diag(sm);
 
+    // 3. 词法分析
     Lexer lexer(fileId, sm.getContent(fileId), diag);
     auto tokens = lexer.tokenize();
-    if (diag.hasError()) { std::cerr << diag.errorCount() << " lexical error(s)\n"; return 1; }
+    if (diag.hasError()) {
+        std::cerr << diag.errorCount() << " lexical error(s)\n";
+        return 1;
+    }
 
+    // 4. 语法分析
     Parser parser(std::move(tokens), diag);
     auto decls = parser.parseProgram();
-    if (diag.hasError()) { std::cerr << diag.errorCount() << " parse error(s)\n"; return 1; }
+    if (diag.hasError()) {
+        std::cerr << diag.errorCount() << " parse error(s)\n";
+        return 1;
+    }
 
+    // 5. 语义分析
     Sema sema(diag);
     if (!sema.analyze(decls)) {
         std::cerr << diag.errorCount() << " semantic error(s)\n";
         return 1;
     }
 
-    // 生成 LLVM IR
+    // 6. 生成 LLVM IR
     IRGen irgen(diag);
-    auto module = irgen.generate(decls, argv[1]);
+    auto module = irgen.generate(decls, inputPath);
     if (diag.hasError()) {
         std::cerr << diag.errorCount() << " IR generation error(s)\n";
         return 1;
     }
 
-    // === 直接生成目标文件 .obj ===
-    std::string outPath = argv[1];
-    size_t dotPos = outPath.find_last_of('.');
-    if (dotPos != std::string::npos) {
-        outPath = outPath.substr(0, dotPos) + ".obj";
-    } else {
-        outPath += ".obj";
+    if (emitLLVM) {
+        std::cout << "\n; === Generated LLVM IR ===\n";
+        module->print(llvm::outs(), nullptr);
+        std::cout << "\n";
     }
 
-    if (!myc::emitObjectFile(module.get(), outPath)) {
-        std::cerr << "Failed to emit object file\n";
+    // 7. 发射目标文件（.obj）
+    if (!emitObjectFile(module.get(), outputPath)) {
+        std::cerr << "error: failed to emit object file '" << outputPath << "'\n";
         return 1;
     }
-    std::cout << "Object file written to: " << outPath << "\n";
 
-    // for (auto& d : decls) {
-    //     if (d->kind == Decl::Kind::Function) {
-    //         auto* f = static_cast<FunctionDecl*>(d.get());
-    //         std::cout << "fn " << f->name << " (";
-    //         for (size_t i = 0; i < f->params.size(); ++i) {
-    //             if (i) std::cout << ", ";
-    //             std::cout << f->params[i].name;
-    //         }
-    //         std::cout << ")\n";
-    //         for (auto& s : f->body) dumpStmt(s.get(), 1);
-    //     }
-    // }
+    std::cout << "Object file written to: " << outputPath << "\n";
     return 0;
 }
