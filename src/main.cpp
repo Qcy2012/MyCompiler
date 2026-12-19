@@ -1,4 +1,5 @@
 #include "backend/llvm_backend/emit.h"
+#include "backend/llvm_backend/link.h"
 #include "frontend/lexer/lexer.h"
 #include "frontend/parser/parser.h"
 #include "frontend/sema/sema.h"
@@ -24,6 +25,7 @@ void printUsage(const char* prog) {
         << "Options:\n"
         << "  -o <path>       Write object file to <path> (default: input with .obj)\n"
         << "  --emit-llvm     Also print generated LLVM IR to stdout\n"
+        << "  --link          Link the object file into an executable (.exe)\n"
         << "  -h, --help      Show this help\n";
 }
 
@@ -42,12 +44,19 @@ std::string defaultOutputPath(const std::string& input) {
     return input.substr(0, dot) + ".obj";
 }
 
+std::string exePathFromObj(const std::string& obj) {
+    size_t dot = obj.find_last_of('.');
+    if (dot == std::string::npos) return obj + ".exe";
+    return obj.substr(0, dot) + ".exe";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     std::string inputPath;
     std::string outputPath;
     bool emitLLVM = false;
+    bool doLink = false;
 
     // 1. 解析命令行
     for (int i = 1; i < argc; ++i) {
@@ -57,6 +66,8 @@ int main(int argc, char** argv) {
             return 0;
         } else if (arg == "--emit-llvm") {
             emitLLVM = true;
+        } else if (arg == "--link") {
+            doLink = true;
         } else if (arg == "-o") {
             if (i + 1 >= argc) {
                 std::cerr << "error: -o requires a path argument\n";
@@ -139,5 +150,16 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "Object file written to: " << outputPath << "\n";
+
+    // 8. 可选：内嵌 LLD 链接为 .exe
+    if (doLink) {
+        std::string exePath = exePathFromObj(outputPath);
+        if (!linkToExecutable(outputPath, exePath)) {
+            std::cerr << "error: linking failed\n";
+            return 1;
+        }
+        std::cout << "Executable written to: " << exePath << "\n";
+    }
+
     return 0;
 }

@@ -67,6 +67,24 @@ set(llvm_libs
     LLVMTransformUtils
     LLVMAnalysis
     LLVMScalarOpts
+    LLVMWindowsDriver
+    LLVMLTO
+    LLVMLibDriver
+    LLVMWindowsManifest
+    LLVMOption
+    LLVMBitReader
+    LLVMBitWriter
+    LLVMObject
+    LLVMDemangle
+    LLVMTargetParser
+    LLVMBinaryFormat
+    LLVMRemarks
+    LLVMBitstreamReader
+    LLVMTextAPI
+    LLVMMCParser
+    LLVMDebugInfoCodeView
+    LLVMDebugInfoMSF
+    LLVMDTLTO
 )
 
 include_directories(${CMAKE_SOURCE_DIR}/include)
