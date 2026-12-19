@@ -7,6 +7,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if (MSVC)
     add_compile_options(/utf-8)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    
+    # 开启 MSVC 的外部头文件警告过滤
+    add_compile_options(/experimental:external /external:W0)
+    # 让 CMake 的 SYSTEM 标记映射到 MSVC 的 /external:I
+    set(CMAKE_INCLUDE_SYSTEM_FLAG_CXX "/external:I ")
 endif()
 
 # 统一输出目录

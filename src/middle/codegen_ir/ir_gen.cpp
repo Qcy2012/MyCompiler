@@ -30,8 +30,7 @@ llvm::Type* toLLVMType(TypeRef::Kind k, llvm::LLVMContext& ctx) {
 
 IRGen::IRGen(Diagnostics& diag)
     : diag_(diag),
-      context_(std::make_unique<llvm::LLVMContext>()),
-      builder_(std::make_unique<llvm::IRBuilder<>>(*context_)) {}
+      context_(std::make_unique<llvm::LLVMContext>()) {}
 
 IRGen::~IRGen() = default;
 
@@ -62,6 +61,8 @@ std::unique_ptr<llvm::Module> IRGen::generate(const std::vector<DeclPtr>& decls,
         diag_.report(DiagLevel::Warning, "Could not find target: " + targetError);
     }
 
+    builder_ = std::make_unique<llvm::IRBuilder<>>(*module_);
+
     for (auto& d : decls) {
         if (d->kind == Decl::Kind::Function) {
             genFunction(static_cast<FunctionDecl*>(d.get()));
@@ -69,11 +70,11 @@ std::unique_ptr<llvm::Module> IRGen::generate(const std::vector<DeclPtr>& decls,
     }
 
     // 验证生成的 IR 是否合法
-    // std::string err;
-    // llvm::raw_string_ostream os(err);
-    // if (llvm::verifyModule(*module_, &os)) {
-    //     diag_.report(DiagLevel::Error, "generated IR is invalid: " + os.str());
-    // }
+    std::string err;
+    llvm::raw_string_ostream os(err);
+    if (llvm::verifyModule(*module_, &os)) {
+        diag_.report(DiagLevel::Error, "generated IR is invalid: " + os.str());
+    }
 
     return std::move(module_);
 }
