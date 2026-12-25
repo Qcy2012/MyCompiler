@@ -13,12 +13,20 @@ llvm::Value* IRGen::genCall(CallExpr* c) {
     }
 
     std::vector<llvm::Value*> args;
+    auto argIt = callee->arg_begin();
     for (auto& a : c->args) {
         llvm::Value* v = genExpr(a.get());
         if (!v) return nullptr;
+        if (argIt != callee->arg_end()) {
+            llvm::Type* expected = argIt->getType();
+            if (expected->isFloatingPointTy() && !v->getType()->isFloatingPointTy())
+                v = builder_->CreateSIToFP(v, expected);
+            else if (expected->isIntegerTy() && v->getType()->isFloatingPointTy())
+                v = builder_->CreateFPToSI(v, expected);
+            ++argIt;
+        }
         args.push_back(v);
     }
-
     return builder_->CreateCall(callee, args);
 }
 

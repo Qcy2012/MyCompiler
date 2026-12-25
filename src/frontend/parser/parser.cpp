@@ -7,7 +7,7 @@ Parser::Parser(std::vector<Token> tokens, Diagnostics& diag)
 
 const Token& Parser::peek(size_t ahead) const {
     size_t i = pos_ + ahead;
-    if (i >= tokens_.size()) return tokens_.back();  // 一定是 EndOfFile
+    if (i >= tokens_.size()) return tokens_.back();
     return tokens_[i];
 }
 
@@ -33,22 +33,21 @@ const Token& Parser::expect(TokenKind k, const char* what) {
     diag_.report(DiagLevel::Error, peek().loc,
                  std::string("expected ") + what + ", got '" +
                  tokenKindName(peek().kind) + "'");
-    // 不前进，让调用方继续；错误恢复靠上层检查 diag_.hasError()
     return peek();
 }
-
-// ---------- 类型 ----------
 
 TypeRef Parser::parseType() {
     TypeRef t;
     t.loc = peek().loc;
     switch (peek().kind) {
-        case TokenKind::KwInt:   t.kind = TypeRef::Kind::Int;   break;
-        case TokenKind::KwFloat: t.kind = TypeRef::Kind::Float; break;
-        case TokenKind::KwBool:  t.kind = TypeRef::Kind::Bool;  break;
+        case TokenKind::KwInt:    t.kind = TypeRef::Kind::Int;    break;
+        case TokenKind::KwFloat:  t.kind = TypeRef::Kind::Float;  break;
+        case TokenKind::KwBool:   t.kind = TypeRef::Kind::Bool;   break;
+        case TokenKind::KwString: t.kind = TypeRef::Kind::String; break;
+        case TokenKind::KwVoid:   t.kind = TypeRef::Kind::Void;   break;
         default:
             diag_.report(DiagLevel::Error, peek().loc,
-                         "expected type name (int/float/bool)");
+                         "expected type name (int/float/bool/string/void)");
             t.kind = TypeRef::Kind::Unknown;
             return t;
     }
@@ -56,27 +55,26 @@ TypeRef Parser::parseType() {
     return t;
 }
 
-// ---------- 声明 ----------
-
 std::vector<DeclPtr> Parser::parseProgram() {
     std::vector<DeclPtr> decls;
     while (!check(TokenKind::EndOfFile)) {
         auto d = parseDecl();
         if (d) decls.push_back(std::move(d));
-        else advance();  // 错误恢复：跳过无法识别的 token
+        else advance();
     }
     return decls;
 }
 
 DeclPtr Parser::parseDecl() {
     if (check(TokenKind::KwFn)) return parseFunctionDecl();
+    if (check(TokenKind::KwExtern)) return parseExternDecl();
     diag_.report(DiagLevel::Error, peek().loc,
-                 "expected function declaration at top level");
+                 "expected 'fn' or 'extern' at top level");
     return nullptr;
 }
 
 DeclPtr Parser::parseFunctionDecl() {
-    advance();  // 吃掉 'fn'
+    advance();  // fn
     if (!check(TokenKind::Ident)) {
         diag_.report(DiagLevel::Error, peek().loc,
                      "expected function name after 'fn'");
@@ -94,30 +92,63 @@ DeclPtr Parser::parseFunctionDecl() {
                 param.loc = p.loc;
                 param.name = p.text;
                 param.type = TypeRef{TypeRef::Kind::Unknown, p.loc};
-                if (match(TokenKind::Colon)) {
-                    param.type = parseType();
-                }
+                if (match(TokenKind::Colon)) param.type = parseType();
                 fn->params.push_back(std::move(param));
             } else {
-                diag_.report(DiagLevel::Error, peek().loc,
-                             "expected parameter name");
+                diag_.report(DiagLevel::Error, peek().loc, "expected parameter name");
                 break;
             }
         } while (match(TokenKind::Comma));
     }
     expect(TokenKind::RParen, "')'");
 
-    if (match(TokenKind::Arrow)) {
-        fn->returnType = parseType();
-    } else {
-        fn->returnType = TypeRef{TypeRef::Kind::Void, nameTok.loc};
-    }
+    if (match(TokenKind::Arrow)) fn->returnType = parseType();
+    else fn->returnType = TypeRef{TypeRef::Kind::Void, nameTok.loc};
 
     fn->body = parseBlock();
     return fn;
 }
 
-// ---------- 语句 ----------
+DeclPtr Parser::parseExternDecl() {
+    advance();  // extern
+    if (!check(TokenKind::KwFn)) {
+        diag_.report(DiagLevel::Error, peek().loc,
+                     "expected 'fn' after 'extern'");
+        return nullptr;
+    }
+    advance();  // fn
+    if (!check(TokenKind::Ident)) {
+        diag_.report(DiagLevel::Error, peek().loc, "expected function name");
+        return nullptr;
+    }
+    Token nameTok = advance();
+    auto fn = std::make_unique<ExternFunctionDecl>(nameTok.loc, nameTok.text);
+
+    expect(TokenKind::LParen, "'('");
+    if (!check(TokenKind::RParen)) {
+        do {
+            if (check(TokenKind::Ident)) {
+                Token p = advance();
+                Param param;
+                param.loc = p.loc;
+                param.name = p.text;
+                param.type = TypeRef{TypeRef::Kind::Unknown, p.loc};
+                if (match(TokenKind::Colon)) param.type = parseType();
+                fn->params.push_back(std::move(param));
+            } else {
+                diag_.report(DiagLevel::Error, peek().loc, "expected parameter name");
+                break;
+            }
+        } while (match(TokenKind::Comma));
+    }
+    expect(TokenKind::RParen, "')'");
+
+    if (match(TokenKind::Arrow)) fn->returnType = parseType();
+    else fn->returnType = TypeRef{TypeRef::Kind::Void, nameTok.loc};
+
+    expect(TokenKind::Semicolon, "';'");
+    return fn;
+}
 
 std::vector<StmtPtr> Parser::parseBlock() {
     std::vector<StmtPtr> body;
@@ -125,11 +156,11 @@ std::vector<StmtPtr> Parser::parseBlock() {
         diag_.report(DiagLevel::Error, peek().loc, "expected '{'");
         return body;
     }
-    advance();  // '{'
+    advance();
     while (!check(TokenKind::RBrace) && !check(TokenKind::EndOfFile)) {
         auto s = parseStmt();
         if (s) body.push_back(std::move(s));
-        else advance();  // 恢复
+        else advance();
     }
     expect(TokenKind::RBrace, "'}'");
     return body;
@@ -147,29 +178,38 @@ StmtPtr Parser::parseStmt() {
             blk->body = parseBlock();
             return blk;
         }
-        default: return parseExprStmt();
+        default:
+            if (check(TokenKind::Ident) && peek(1).kind == TokenKind::Assign)
+                return parseAssignStmt();
+            return parseExprStmt();
     }
 }
 
 StmtPtr Parser::parseLetStmt() {
-    Token kw = advance();  // 'let'
+    Token kw = advance();
     if (!check(TokenKind::Ident)) {
         diag_.report(DiagLevel::Error, peek().loc, "expected variable name");
         return nullptr;
     }
     Token name = advance();
     TypeRef type{TypeRef::Kind::Unknown, name.loc};
-    if (match(TokenKind::Colon)) {
-        type = parseType();
-    }
+    if (match(TokenKind::Colon)) type = parseType();
     expect(TokenKind::Assign, "'='");
     auto init = parseExpr();
     expect(TokenKind::Semicolon, "';'");
     return std::make_unique<LetStmt>(kw.loc, name.text, type, std::move(init));
 }
 
+StmtPtr Parser::parseAssignStmt() {
+    Token name = advance();
+    Token op = advance();
+    auto value = parseExpr();
+    expect(TokenKind::Semicolon, "';'");
+    return std::make_unique<AssignStmt>(op.loc, name.text, std::move(value));
+}
+
 StmtPtr Parser::parseReturnStmt() {
-    Token kw = advance();  // 'return'
+    Token kw = advance();
     ExprPtr value;
     if (!check(TokenKind::Semicolon)) value = parseExpr();
     expect(TokenKind::Semicolon, "';'");
@@ -177,7 +217,7 @@ StmtPtr Parser::parseReturnStmt() {
 }
 
 StmtPtr Parser::parseIfStmt() {
-    Token kw = advance();  // 'if'
+    Token kw = advance();
     auto s = std::make_unique<IfStmt>(kw.loc);
     expect(TokenKind::LParen, "'('");
     s->cond = parseExpr();
@@ -188,7 +228,7 @@ StmtPtr Parser::parseIfStmt() {
 }
 
 StmtPtr Parser::parseWhileStmt() {
-    Token kw = advance();  // 'while'
+    Token kw = advance();
     auto s = std::make_unique<WhileStmt>(kw.loc);
     expect(TokenKind::LParen, "'('");
     s->cond = parseExpr();

@@ -18,9 +18,8 @@ using ExprPtr = std::unique_ptr<Expr>;
 using StmtPtr = std::unique_ptr<Stmt>;
 using DeclPtr = std::unique_ptr<Decl>;
 
-// 类型语法表示（语义分析阶段再解析成真正的 Type）
 struct TypeRef {
-    enum class Kind { Int, Float, Bool, Void, Unknown } kind = Kind::Unknown;
+    enum class Kind { Int, Float, Bool, Void, String, Unknown } kind = Kind::Unknown;
     SourceLocation loc;
 };
 
@@ -31,21 +30,19 @@ struct Expr {
     };
     Kind kind;
     SourceLocation loc;
-    TypeRef type;              // <-- 新增：sema 填充
+    TypeRef type;
     explicit Expr(Kind k, SourceLocation l) : kind(k), loc(l) {}
     virtual ~Expr() = default;
 };
 
 struct IntLitExpr : Expr {
     int64_t value;
-    IntLitExpr(SourceLocation l, int64_t v)
-        : Expr(Kind::IntLit, l), value(v) {}
+    IntLitExpr(SourceLocation l, int64_t v) : Expr(Kind::IntLit, l), value(v) {}
 };
 
 struct FloatLitExpr : Expr {
     double value;
-    FloatLitExpr(SourceLocation l, double v)
-        : Expr(Kind::FloatLit, l), value(v) {}
+    FloatLitExpr(SourceLocation l, double v) : Expr(Kind::FloatLit, l), value(v) {}
 };
 
 struct StringLitExpr : Expr {
@@ -56,8 +53,7 @@ struct StringLitExpr : Expr {
 
 struct BoolLitExpr : Expr {
     bool value;
-    BoolLitExpr(SourceLocation l, bool v)
-        : Expr(Kind::BoolLit, l), value(v) {}
+    BoolLitExpr(SourceLocation l, bool v) : Expr(Kind::BoolLit, l), value(v) {}
 };
 
 struct IdentExpr : Expr {
@@ -88,7 +84,9 @@ struct CallExpr : Expr {
 };
 
 struct Stmt {
-    enum class Kind { ExprStmt, LetStmt, ReturnStmt, IfStmt, WhileStmt, BlockStmt };
+    enum class Kind {
+        ExprStmt, LetStmt, AssignStmt, ReturnStmt, IfStmt, WhileStmt, BlockStmt
+    };
     Kind kind;
     SourceLocation loc;
     explicit Stmt(Kind k, SourceLocation l) : kind(k), loc(l) {}
@@ -103,14 +101,21 @@ struct ExprStmt : Stmt {
 
 struct LetStmt : Stmt {
     std::string name;
-    TypeRef type;          // 可选的显式类型，Kind::Unknown 表示未写
+    TypeRef type;
     ExprPtr init;
     LetStmt(SourceLocation l, std::string n, TypeRef t, ExprPtr e)
         : Stmt(Kind::LetStmt, l), name(std::move(n)), type(t), init(std::move(e)) {}
 };
 
+struct AssignStmt : Stmt {
+    std::string name;
+    ExprPtr value;
+    AssignStmt(SourceLocation l, std::string n, ExprPtr v)
+        : Stmt(Kind::AssignStmt, l), name(std::move(n)), value(std::move(v)) {}
+};
+
 struct ReturnStmt : Stmt {
-    ExprPtr value;         // 可为空（void 返回）
+    ExprPtr value;
     ReturnStmt(SourceLocation l, ExprPtr v)
         : Stmt(Kind::ReturnStmt, l), value(std::move(v)) {}
 };
@@ -140,7 +145,7 @@ struct Param {
 };
 
 struct Decl {
-    enum class Kind { Function, Var };
+    enum class Kind { Function, ExternFunction };
     Kind kind;
     SourceLocation loc;
     explicit Decl(Kind k, SourceLocation l) : kind(k), loc(l) {}
@@ -154,6 +159,15 @@ struct FunctionDecl : Decl {
     std::vector<StmtPtr> body;
     FunctionDecl(SourceLocation l, std::string n)
         : Decl(Kind::Function, l), name(std::move(n)) {}
+};
+
+// extern fn name(...) -> type;  只声明，不提供函数体
+struct ExternFunctionDecl : Decl {
+    std::string name;
+    std::vector<Param> params;
+    TypeRef returnType;
+    ExternFunctionDecl(SourceLocation l, std::string n)
+        : Decl(Kind::ExternFunction, l), name(std::move(n)) {}
 };
 
 } // namespace myc

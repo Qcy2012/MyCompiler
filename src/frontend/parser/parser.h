@@ -11,12 +11,9 @@ namespace myc {
 class Parser {
 public:
     Parser(std::vector<Token> tokens, Diagnostics& diag);
-
-    // 解析整个程序：一串顶层声明
     std::vector<DeclPtr> parseProgram();
 
 private:
-    // token 游标操作
     const Token& peek(size_t ahead = 0) const;
     const Token& previous() const;
     bool check(TokenKind k) const;
@@ -24,21 +21,20 @@ private:
     Token advance();
     const Token& expect(TokenKind k, const char* what);
 
-    // 声明
     DeclPtr parseDecl();
     DeclPtr parseFunctionDecl();
+    DeclPtr parseExternDecl();
     TypeRef parseType();
 
-    // 语句
     StmtPtr parseStmt();
     std::vector<StmtPtr> parseBlock();
     StmtPtr parseLetStmt();
+    StmtPtr parseAssignStmt();
     StmtPtr parseReturnStmt();
     StmtPtr parseIfStmt();
     StmtPtr parseWhileStmt();
     StmtPtr parseExprStmt();
 
-    // 表达式（Pratt，在 expr_parser.cpp 中实现）
     ExprPtr parseExpr(int minPrec = 0);
     ExprPtr parseUnary();
     ExprPtr parsePrimary();

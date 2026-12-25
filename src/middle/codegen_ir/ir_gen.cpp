@@ -10,6 +10,7 @@
 #include <llvm/Target/TargetOptions.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
+
 #include <optional>
 
 namespace myc {
@@ -18,11 +19,12 @@ namespace {
 
 llvm::Type* toLLVMType(TypeRef::Kind k, llvm::LLVMContext& ctx) {
     switch (k) {
-        case TypeRef::Kind::Int:   return llvm::Type::getInt32Ty(ctx);
-        case TypeRef::Kind::Float: return llvm::Type::getDoubleTy(ctx);
-        case TypeRef::Kind::Bool:  return llvm::Type::getInt1Ty(ctx);
-        case TypeRef::Kind::Void:  return llvm::Type::getVoidTy(ctx);
-        default:                   return llvm::Type::getInt32Ty(ctx);
+        case TypeRef::Kind::Int:    return llvm::Type::getInt32Ty(ctx);
+        case TypeRef::Kind::Float:  return llvm::Type::getDoubleTy(ctx);
+        case TypeRef::Kind::Bool:   return llvm::Type::getInt1Ty(ctx);
+        case TypeRef::Kind::Void:   return llvm::Type::getVoidTy(ctx);
+        case TypeRef::Kind::String: return llvm::PointerType::getUnqual(ctx);
+        default:                    return llvm::Type::getInt32Ty(ctx);
     }
 }
 
@@ -36,25 +38,21 @@ IRGen::~IRGen() = default;
 
 std::unique_ptr<llvm::Module> IRGen::generate(const std::vector<DeclPtr>& decls,
                                               const std::string& moduleName) {
-    // 初始化 LLVM 的本机架构（X86）
     llvm::InitializeNativeTarget();
     llvm::InitializeNativeTargetAsmPrinter();
     llvm::InitializeNativeTargetAsmParser();
 
     module_ = std::make_unique<llvm::Module>(moduleName, *context_);
+    module_->setSourceFileName(moduleName);
 
-    // 设置目标架构和 DataLayout
     llvm::Triple triple(llvm::sys::getDefaultTargetTriple());
     module_->setTargetTriple(triple);
-    
+
     std::string targetError;
-    // 参数直接传 triple
     const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, targetError);
-    
     if (target) {
         llvm::TargetOptions opt;
         auto RM = std::optional<llvm::Reloc::Model>();
-        // 参数直接传 triple
         auto TM = target->createTargetMachine(triple, "generic", "", opt, RM);
         module_->setDataLayout(TM->createDataLayout());
     } else {
@@ -64,12 +62,14 @@ std::unique_ptr<llvm::Module> IRGen::generate(const std::vector<DeclPtr>& decls,
     builder_ = std::make_unique<llvm::IRBuilder<>>(*module_);
 
     for (auto& d : decls) {
-        if (d->kind == Decl::Kind::Function) {
+        if (d->kind == Decl::Kind::Function)
             genFunction(static_cast<FunctionDecl*>(d.get()));
-        }
+        else if (d->kind == Decl::Kind::ExternFunction)
+            genExternFunction(static_cast<ExternFunctionDecl*>(d.get()));
     }
 
-    // 验证生成的 IR 是否合法
+    // 临时调试
+    module_->print(llvm::errs(), nullptr);
     std::string err;
     llvm::raw_string_ostream os(err);
     if (llvm::verifyModule(*module_, &os)) {
@@ -80,7 +80,6 @@ std::unique_ptr<llvm::Module> IRGen::generate(const std::vector<DeclPtr>& decls,
 }
 
 void IRGen::genFunction(FunctionDecl* fn) {
-    // 构造函数类型
     std::vector<llvm::Type*> paramTypes;
     for (auto& p : fn->params) {
         paramTypes.push_back(toLLVMType(p.type.kind, *context_));
@@ -90,13 +89,11 @@ void IRGen::genFunction(FunctionDecl* fn) {
     llvm::Function* func = llvm::Function::Create(
         fnType, llvm::Function::ExternalLinkage, fn->name, module_.get());
 
-    // 为参数命名
     size_t idx = 0;
     for (auto& arg : func->args()) {
         arg.setName(fn->params[idx++].name);
     }
 
-    // 创建 entry 基本块
     llvm::BasicBlock* entry = llvm::BasicBlock::Create(*context_, "entry", func);
     builder_->SetInsertPoint(entry);
 
@@ -104,7 +101,6 @@ void IRGen::genFunction(FunctionDecl* fn) {
     currentReturnType_ = fn->returnType.kind;
     locals_.clear();
 
-    // 把参数存到栈上（alloca），后续对参数的读写都走 alloca
     idx = 0;
     for (auto& arg : func->args()) {
         llvm::AllocaInst* alloca = builder_->CreateAlloca(
@@ -116,12 +112,15 @@ void IRGen::genFunction(FunctionDecl* fn) {
 
     genBlock(fn->body);
 
-    llvm::BasicBlock* currentBB = builder_->GetInsertBlock();
-    if (currentBB && !currentBB->getTerminator()) {
-        if (fn->returnType.kind == TypeRef::Kind::Void) {
-            builder_->CreateRetVoid();
-        } else {
-            builder_->CreateRet(llvm::Constant::getNullValue(retType));
+    // 遍历所有基本块，给没有终结指令的块补 ret
+    for (llvm::BasicBlock& bb : *func) {
+        if (!bb.getTerminator()) {
+            builder_->SetInsertPoint(&bb);
+            if (fn->returnType.kind == TypeRef::Kind::Void) {
+                builder_->CreateRetVoid();
+            } else {
+                builder_->CreateRet(llvm::Constant::getNullValue(retType));
+            }
         }
     }
 
@@ -138,17 +137,47 @@ void IRGen::genStmt(Stmt* s) {
             auto* l = static_cast<LetStmt*>(s);
             llvm::Value* init = genExpr(l->init.get());
             if (!init) return;
+            // 若显式类型为 float 而 init 是 int，提升
+            if (l->type.kind == TypeRef::Kind::Float && !init->getType()->isFloatingPointTy()) {
+                init = builder_->CreateSIToFP(init, llvm::Type::getDoubleTy(*context_));
+            }
             llvm::AllocaInst* alloca = builder_->CreateAlloca(
                 init->getType(), nullptr, l->name + ".addr");
             builder_->CreateStore(init, alloca);
             locals_[l->name] = alloca;
             break;
         }
+        case Stmt::Kind::AssignStmt: {
+            auto* a = static_cast<AssignStmt*>(s);
+            auto it = locals_.find(a->name);
+            if (it == locals_.end()) {
+                diag_.report(DiagLevel::Error, a->loc,
+                             "unknown variable in assignment: " + a->name);
+                return;
+            }
+            llvm::AllocaInst* alloca = it->second;
+            llvm::Value* val = genExpr(a->value.get());
+            if (!val) return;
+            // 类型不匹配时做 int->float 提升
+            if (alloca->getAllocatedType()->isFloatingPointTy() &&
+                !val->getType()->isFloatingPointTy()) {
+                val = builder_->CreateSIToFP(val, alloca->getAllocatedType());
+            }
+            builder_->CreateStore(val, alloca);
+            break;
+        }
         case Stmt::Kind::ReturnStmt: {
             auto* r = static_cast<ReturnStmt*>(s);
             if (r->value) {
                 llvm::Value* v = genExpr(r->value.get());
-                if (v) builder_->CreateRet(v);
+                if (v) {
+                    // int -> float 返回提升
+                    if (currentReturnType_ == TypeRef::Kind::Float &&
+                        !v->getType()->isFloatingPointTy()) {
+                        v = builder_->CreateSIToFP(v, llvm::Type::getDoubleTy(*context_));
+                    }
+                    builder_->CreateRet(v);
+                }
             } else {
                 builder_->CreateRetVoid();
             }
@@ -164,27 +193,28 @@ void IRGen::genStmt(Stmt* s) {
             llvm::BasicBlock* elseBB = llvm::BasicBlock::Create(*context_, "else", func);
             llvm::BasicBlock* mergeBB = llvm::BasicBlock::Create(*context_, "merge", func);
 
-            // 在 entry 块生成跳转
             builder_->CreateCondBr(cond, thenBB, elseBB);
 
-            // 生成 then 块
             builder_->SetInsertPoint(thenBB);
             genBlock(i->thenBody);
-            bool thenTerminated = builder_->GetInsertBlock()->getTerminator() != nullptr;
-            if (!thenTerminated) {
+            if (!thenBB->getTerminator()) {
+                builder_->SetInsertPoint(thenBB);
                 builder_->CreateBr(mergeBB);
             }
 
-            // 生成 else 块
             builder_->SetInsertPoint(elseBB);
             genBlock(i->elseBody);
-            bool elseTerminated = builder_->GetInsertBlock()->getTerminator() != nullptr;
-            if (!elseTerminated) {
+            if (!elseBB->getTerminator()) {
+                builder_->SetInsertPoint(elseBB);
                 builder_->CreateBr(mergeBB);
             }
 
-            // 如果两个分支都 return 了，说明 merge 块永远不会被执行，直接删掉它！
-            if (thenTerminated && elseTerminated) {
+            bool bothTerminated = thenBB->getTerminator()->getNumSuccessors() == 0 &&
+                                  elseBB->getTerminator()->getNumSuccessors() == 0;
+            // 更准确：检查是否两个块都以 ret 结尾
+            bool thenRet = llvm::isa<llvm::ReturnInst>(thenBB->getTerminator());
+            bool elseRet = llvm::isa<llvm::ReturnInst>(elseBB->getTerminator());
+            if (thenRet && elseRet) {
                 mergeBB->eraseFromParent();
             } else {
                 builder_->SetInsertPoint(mergeBB);
@@ -196,20 +226,24 @@ void IRGen::genStmt(Stmt* s) {
             llvm::Function* func = currentFunction_;
             llvm::BasicBlock* condBB = llvm::BasicBlock::Create(*context_, "while.cond", func);
             llvm::BasicBlock* bodyBB = llvm::BasicBlock::Create(*context_, "while.body", func);
-            llvm::BasicBlock* endBB = llvm::BasicBlock::Create(*context_, "while.end", func);
+            llvm::BasicBlock* endBB  = llvm::BasicBlock::Create(*context_, "while.end", func);
 
             builder_->CreateBr(condBB);
+
             builder_->SetInsertPoint(condBB);
             llvm::Value* cond = genExpr(w->cond.get());
-            if (!cond) return;
+            if (!cond) { builder_->CreateUnreachable(); return; }
             builder_->CreateCondBr(cond, bodyBB, endBB);
 
             builder_->SetInsertPoint(bodyBB);
             genBlock(w->body);
-            // 只有当 body 没有终结时，才跳回 cond
-            if (!builder_->GetInsertBlock()->getTerminator()) {
+
+            // 强制：如果 bodyBB 没有终结指令，就在末尾补 br
+            if (bodyBB->empty() || !bodyBB->back().isTerminator()) {
+                builder_->SetInsertPoint(bodyBB);
                 builder_->CreateBr(condBB);
             }
+
             builder_->SetInsertPoint(endBB);
             break;
         }
@@ -256,8 +290,7 @@ llvm::Value* IRGen::genExpr(Expr* e) {
             llvm::Value* v = genExpr(u->operand.get());
             if (!v) return nullptr;
             if (u->op == TokenKind::Minus) {
-                if (v->getType()->isFloatingPointTy())
-                    return builder_->CreateFNeg(v);
+                if (v->getType()->isFloatingPointTy()) return builder_->CreateFNeg(v);
                 return builder_->CreateNeg(v);
             }
             return v;
@@ -266,12 +299,21 @@ llvm::Value* IRGen::genExpr(Expr* e) {
             return genBinary(static_cast<BinaryExpr*>(e));
         case Expr::Kind::Call:
             return genCall(static_cast<CallExpr*>(e));
-        case Expr::Kind::StringLit:
-            diag_.report(DiagLevel::Error, e->loc,
-                         "string literals are not supported in IR gen yet");
-            return nullptr;
+        case Expr::Kind::StringLit: {
+            auto* s = static_cast<StringLitExpr*>(e);
+            return builder_->CreateGlobalString(s->value, "str");
+        }
     }
     return nullptr;
+}
+
+void IRGen::genExternFunction(ExternFunctionDecl* fn) {
+    std::vector<llvm::Type*> paramTypes;
+    for (auto& p : fn->params)
+        paramTypes.push_back(toLLVMType(p.type.kind, *context_));
+    llvm::Type* retType = toLLVMType(fn->returnType.kind, *context_);
+    llvm::FunctionType* fnType = llvm::FunctionType::get(retType, paramTypes, false);
+    llvm::Function::Create(fnType, llvm::Function::ExternalLinkage, fn->name, module_.get());
 }
 
 } // namespace myc

@@ -17,53 +17,54 @@ bool Sema::analyze(const std::vector<DeclPtr>& decls) {
 
 void Sema::collectFunctions(const std::vector<DeclPtr>& decls) {
     for (auto& d : decls) {
-        if (d->kind != Decl::Kind::Function) continue;
-        auto* fn = static_cast<FunctionDecl*>(d.get());
-        Symbol sym;
-        sym.name = fn->name;
-        sym.isFunction = true;
-        sym.returnType = fn->returnType.kind;
-        sym.loc = fn->loc;
-        for (auto& p : fn->params) {
-            sym.paramTypes.push_back(p.type.kind);
-            if (p.type.kind == TypeRef::Kind::Unknown) {
-                diag_.report(DiagLevel::Error, p.loc,
-                             "parameter '" + p.name + "' needs a type annotation");
+        if (d->kind == Decl::Kind::Function) {
+            auto* fn = static_cast<FunctionDecl*>(d.get());
+            Symbol sym;
+            sym.name = fn->name;
+            sym.isFunction = true;
+            sym.returnType = fn->returnType.kind;
+            sym.loc = fn->loc;
+            for (auto& p : fn->params) {
+                sym.paramTypes.push_back(p.type.kind);
+                if (p.type.kind == TypeRef::Kind::Unknown)
+                    diag_.report(DiagLevel::Error, p.loc,
+                                 "parameter '" + p.name + "' needs a type annotation");
             }
-        }
-        if (!scopes_.current().declare(sym)) {
-            diag_.report(DiagLevel::Error, fn->loc,
-                         "redefinition of function '" + fn->name + "'");
+            if (!scopes_.current().declare(sym))
+                diag_.report(DiagLevel::Error, fn->loc,
+                             "redefinition of function '" + fn->name + "'");
+        } else if (d->kind == Decl::Kind::ExternFunction) {
+            auto* fn = static_cast<ExternFunctionDecl*>(d.get());
+            Symbol sym;
+            sym.name = fn->name;
+            sym.isFunction = true;
+            sym.returnType = fn->returnType.kind;
+            sym.loc = fn->loc;
+            for (auto& p : fn->params) {
+                sym.paramTypes.push_back(p.type.kind);
+                if (p.type.kind == TypeRef::Kind::Unknown)
+                    diag_.report(DiagLevel::Error, p.loc,
+                                 "parameter '" + p.name + "' needs a type annotation");
+            }
+            if (!scopes_.current().declare(sym))
+                diag_.report(DiagLevel::Error, fn->loc,
+                             "redefinition of function '" + fn->name + "'");
         }
     }
 }
 
 void Sema::checkFunction(FunctionDecl& fn) {
     scopes_.push();
-    // 参数作为局部符号
     for (auto& p : fn.params) {
         Symbol sym;
         sym.name = p.name;
         sym.type = p.type.kind;
         sym.loc = p.loc;
-        if (!scopes_.current().declare(sym)) {
+        if (!scopes_.current().declare(sym))
             diag_.report(DiagLevel::Error, p.loc,
                          "redefinition of parameter '" + p.name + "'");
-        }
     }
     checkBlock(fn.body);
-
-    // 检查函数体返回类型：简单规则——非 void 函数最后必须有 return
-    if (fn.returnType.kind != TypeRef::Kind::Void) {
-        bool hasReturn = false;
-        for (auto& s : fn.body) {
-            if (s->kind == Stmt::Kind::ReturnStmt) { hasReturn = true; break; }
-        }
-        if (!hasReturn) {
-            diag_.report(DiagLevel::Warning, fn.loc,
-                         "function '" + fn.name + "' may not return a value on all paths");
-        }
-    }
     scopes_.pop();
 }
 
@@ -79,7 +80,6 @@ void Sema::checkStmt(Stmt* s) {
             auto* l = static_cast<LetStmt*>(s);
             TypeRef::Kind initType = checkExpr(l->init.get());
             if (l->type.kind != TypeRef::Kind::Unknown) {
-                // 有显式类型注解：要求 init 类型可赋值给它
                 if (initType != l->type.kind &&
                     !(isNumericType(initType) && isNumericType(l->type.kind))) {
                     diag_.report(DiagLevel::Error, l->loc,
@@ -92,9 +92,31 @@ void Sema::checkStmt(Stmt* s) {
             sym.name = l->name;
             sym.type = l->type.kind;
             sym.loc = l->loc;
-            if (!scopes_.current().declare(sym)) {
+            if (!scopes_.current().declare(sym))
                 diag_.report(DiagLevel::Error, l->loc,
                              "redefinition of variable '" + l->name + "'");
+            break;
+        }
+        case Stmt::Kind::AssignStmt: {
+            auto* a = static_cast<AssignStmt*>(s);
+            const Symbol* sym = scopes_.lookup(a->name);
+            if (!sym) {
+                diag_.report(DiagLevel::Error, a->loc,
+                             "assignment to undeclared variable '" + a->name + "'");
+                checkExpr(a->value.get());
+                break;
+            }
+            if (sym->isFunction) {
+                diag_.report(DiagLevel::Error, a->loc,
+                             "cannot assign to function '" + a->name + "'");
+                checkExpr(a->value.get());
+                break;
+            }
+            TypeRef::Kind valType = checkExpr(a->value.get());
+            if (valType != sym->type &&
+                !(isNumericType(valType) && isNumericType(sym->type))) {
+                diag_.report(DiagLevel::Error, a->loc,
+                             "type mismatch in assignment to '" + a->name + "'");
             }
             break;
         }
@@ -106,10 +128,9 @@ void Sema::checkStmt(Stmt* s) {
         case Stmt::Kind::IfStmt: {
             auto* i = static_cast<IfStmt*>(s);
             TypeRef::Kind condType = checkExpr(i->cond.get());
-            if (condType != TypeRef::Kind::Bool) {
+            if (condType != TypeRef::Kind::Bool)
                 diag_.report(DiagLevel::Error, i->cond->loc,
                              "condition of 'if' must be bool");
-            }
             checkBlock(i->thenBody);
             checkBlock(i->elseBody);
             break;
@@ -117,10 +138,9 @@ void Sema::checkStmt(Stmt* s) {
         case Stmt::Kind::WhileStmt: {
             auto* w = static_cast<WhileStmt*>(s);
             TypeRef::Kind condType = checkExpr(w->cond.get());
-            if (condType != TypeRef::Kind::Bool) {
+            if (condType != TypeRef::Kind::Bool)
                 diag_.report(DiagLevel::Error, w->cond->loc,
                              "condition of 'while' must be bool");
-            }
             checkBlock(w->body);
             break;
         }
@@ -140,21 +160,12 @@ void Sema::checkStmt(Stmt* s) {
 TypeRef::Kind Sema::checkExpr(Expr* e) {
     if (!e) return TypeRef::Kind::Unknown;
     switch (e->kind) {
-        case Expr::Kind::IntLit:
-            e->type.kind = TypeRef::Kind::Int;
-            return e->type.kind;
-        case Expr::Kind::FloatLit:
-            e->type.kind = TypeRef::Kind::Float;
-            return e->type.kind;
-        case Expr::Kind::BoolLit:
-            e->type.kind = TypeRef::Kind::Bool;
-            return e->type.kind;
+        case Expr::Kind::IntLit:   e->type.kind = TypeRef::Kind::Int; return e->type.kind;
+        case Expr::Kind::FloatLit: e->type.kind = TypeRef::Kind::Float; return e->type.kind;
+        case Expr::Kind::BoolLit:  e->type.kind = TypeRef::Kind::Bool; return e->type.kind;
         case Expr::Kind::StringLit:
-            // 字符串暂不纳入类型系统
-            e->type.kind = TypeRef::Kind::Unknown;
-            diag_.report(DiagLevel::Error, e->loc,
-                         "string literals are not supported yet");
-            return TypeRef::Kind::Unknown;
+            e->type.kind = TypeRef::Kind::String;
+            return e->type.kind;
         case Expr::Kind::Ident: {
             auto* id = static_cast<IdentExpr*>(e);
             const Symbol* sym = scopes_.lookup(id->name);
@@ -170,11 +181,9 @@ TypeRef::Kind Sema::checkExpr(Expr* e) {
         case Expr::Kind::Unary: {
             auto* u = static_cast<UnaryExpr*>(e);
             TypeRef::Kind operand = checkExpr(u->operand.get());
-            if (u->op == TokenKind::Minus && isNumericType(operand)) {
-                e->type.kind = operand;
-            } else {
-                diag_.report(DiagLevel::Error, u->loc,
-                             "invalid operand type for unary operator");
+            if (u->op == TokenKind::Minus && isNumericType(operand)) e->type.kind = operand;
+            else {
+                diag_.report(DiagLevel::Error, u->loc, "invalid operand type for unary operator");
                 e->type.kind = TypeRef::Kind::Unknown;
             }
             return e->type.kind;
@@ -184,11 +193,10 @@ TypeRef::Kind Sema::checkExpr(Expr* e) {
             TypeRef::Kind lhs = checkExpr(b->lhs.get());
             TypeRef::Kind rhs = checkExpr(b->rhs.get());
             TypeRef::Kind result = binaryResultType(b->op, lhs, rhs);
-            if (result == TypeRef::Kind::Unknown) {
+            if (result == TypeRef::Kind::Unknown)
                 diag_.report(DiagLevel::Error, b->loc,
                              "invalid operand types for binary operator '" +
                              std::string(tokenKindName(b->op)) + "'");
-            }
             e->type.kind = result;
             return result;
         }

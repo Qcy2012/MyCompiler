@@ -18,6 +18,7 @@ bool linkToExecutable(const std::string& objPath,
         "/OUT:" + exePath,
         "/SUBSYSTEM:CONSOLE",
         "/DEFAULTLIB:msvcrt.lib",
+        "/DEFAULTLIB:legacy_stdio_definitions.lib",
         "/ENTRY:mainCRTStartup",
         "/NOLOGO",
     };

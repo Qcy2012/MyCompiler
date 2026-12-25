@@ -30,6 +30,7 @@ private:
     // 语句
     void genStmt(Stmt* s);
     void genBlock(const std::vector<StmtPtr>& body);
+    void genExternFunction(ExternFunctionDecl* fn);
     // 表达式：返回 LLVM Value*
     llvm::Value* genExpr(Expr* e);
     llvm::Value* genBinary(BinaryExpr* b);
