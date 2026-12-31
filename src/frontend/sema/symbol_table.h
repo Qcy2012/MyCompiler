@@ -16,6 +16,7 @@ struct Symbol {
     std::vector<TypeRef::Kind> paramTypes;
     TypeRef::Kind returnType = TypeRef::Kind::Unknown;
     SourceLocation loc;
+    bool isVariadic = false;
 };
 
 class Scope {

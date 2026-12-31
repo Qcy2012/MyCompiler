@@ -11,6 +11,7 @@ enum class TokenKind {
     IntLit, FloatLit, StringLit, Ident,
 
     KwFn, KwLet, KwIf, KwElse, KwWhile, KwReturn,
+    KwBreak, KwContinue,
     KwInt, KwFloat, KwBool, KwTrue, KwFalse,
     KwString, KwVoid, KwExtern,
 
@@ -20,6 +21,7 @@ enum class TokenKind {
 
     LParen, RParen, LBrace, RBrace,
     Comma, Colon, Semicolon, Arrow,
+    Ellipsis,   // ...
 
     EndOfFile, Unknown,
 };

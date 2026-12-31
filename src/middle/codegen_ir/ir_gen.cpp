@@ -28,6 +28,10 @@ llvm::Type* toLLVMType(TypeRef::Kind k, llvm::LLVMContext& ctx) {
     }
 }
 
+bool blockTerminated(llvm::BasicBlock* bb) {
+    return bb && !bb->empty() && bb->back().isTerminator();
+}
+
 } // namespace
 
 IRGen::IRGen(Diagnostics& diag)
@@ -68,8 +72,6 @@ std::unique_ptr<llvm::Module> IRGen::generate(const std::vector<DeclPtr>& decls,
             genExternFunction(static_cast<ExternFunctionDecl*>(d.get()));
     }
 
-    // 临时调试
-    module_->print(llvm::errs(), nullptr);
     std::string err;
     llvm::raw_string_ostream os(err);
     if (llvm::verifyModule(*module_, &os)) {
@@ -112,9 +114,9 @@ void IRGen::genFunction(FunctionDecl* fn) {
 
     genBlock(fn->body);
 
-    // 遍历所有基本块，给没有终结指令的块补 ret
+    // 兜底：用 blockTerminated 而不是 getTerminator()
     for (llvm::BasicBlock& bb : *func) {
-        if (!bb.getTerminator()) {
+        if (!blockTerminated(&bb)) {
             builder_->SetInsertPoint(&bb);
             if (fn->returnType.kind == TypeRef::Kind::Void) {
                 builder_->CreateRetVoid();
@@ -128,7 +130,12 @@ void IRGen::genFunction(FunctionDecl* fn) {
 }
 
 void IRGen::genBlock(const std::vector<StmtPtr>& body) {
-    for (auto& s : body) genStmt(s.get());
+    for (auto& s : body) {
+        if (blockTerminated(builder_->GetInsertBlock())) {
+            break;
+        }
+        genStmt(s.get());
+    }
 }
 
 void IRGen::genStmt(Stmt* s) {
@@ -137,7 +144,6 @@ void IRGen::genStmt(Stmt* s) {
             auto* l = static_cast<LetStmt*>(s);
             llvm::Value* init = genExpr(l->init.get());
             if (!init) return;
-            // 若显式类型为 float 而 init 是 int，提升
             if (l->type.kind == TypeRef::Kind::Float && !init->getType()->isFloatingPointTy()) {
                 init = builder_->CreateSIToFP(init, llvm::Type::getDoubleTy(*context_));
             }
@@ -158,7 +164,6 @@ void IRGen::genStmt(Stmt* s) {
             llvm::AllocaInst* alloca = it->second;
             llvm::Value* val = genExpr(a->value.get());
             if (!val) return;
-            // 类型不匹配时做 int->float 提升
             if (alloca->getAllocatedType()->isFloatingPointTy() &&
                 !val->getType()->isFloatingPointTy()) {
                 val = builder_->CreateSIToFP(val, alloca->getAllocatedType());
@@ -171,7 +176,6 @@ void IRGen::genStmt(Stmt* s) {
             if (r->value) {
                 llvm::Value* v = genExpr(r->value.get());
                 if (v) {
-                    // int -> float 返回提升
                     if (currentReturnType_ == TypeRef::Kind::Float &&
                         !v->getType()->isFloatingPointTy()) {
                         v = builder_->CreateSIToFP(v, llvm::Type::getDoubleTy(*context_));
@@ -197,28 +201,21 @@ void IRGen::genStmt(Stmt* s) {
 
             builder_->SetInsertPoint(thenBB);
             genBlock(i->thenBody);
-            if (!thenBB->getTerminator()) {
-                builder_->SetInsertPoint(thenBB);
+            if (llvm::BasicBlock* cur = builder_->GetInsertBlock();
+                cur && !blockTerminated(cur)) {
+                builder_->SetInsertPoint(cur);
                 builder_->CreateBr(mergeBB);
             }
 
             builder_->SetInsertPoint(elseBB);
             genBlock(i->elseBody);
-            if (!elseBB->getTerminator()) {
-                builder_->SetInsertPoint(elseBB);
+            if (llvm::BasicBlock* cur = builder_->GetInsertBlock();
+                cur && !blockTerminated(cur)) {
+                builder_->SetInsertPoint(cur);
                 builder_->CreateBr(mergeBB);
             }
 
-            bool bothTerminated = thenBB->getTerminator()->getNumSuccessors() == 0 &&
-                                  elseBB->getTerminator()->getNumSuccessors() == 0;
-            // 更准确：检查是否两个块都以 ret 结尾
-            bool thenRet = llvm::isa<llvm::ReturnInst>(thenBB->getTerminator());
-            bool elseRet = llvm::isa<llvm::ReturnInst>(elseBB->getTerminator());
-            if (thenRet && elseRet) {
-                mergeBB->eraseFromParent();
-            } else {
-                builder_->SetInsertPoint(mergeBB);
-            }
+            builder_->SetInsertPoint(mergeBB);
             break;
         }
         case Stmt::Kind::WhileStmt: {
@@ -235,16 +232,31 @@ void IRGen::genStmt(Stmt* s) {
             if (!cond) { builder_->CreateUnreachable(); return; }
             builder_->CreateCondBr(cond, bodyBB, endBB);
 
+            loopCondStack_.push_back(condBB);
+            loopEndStack_.push_back(endBB);
+
             builder_->SetInsertPoint(bodyBB);
             genBlock(w->body);
-
-            // 强制：如果 bodyBB 没有终结指令，就在末尾补 br
-            if (bodyBB->empty() || !bodyBB->back().isTerminator()) {
-                builder_->SetInsertPoint(bodyBB);
+            if (llvm::BasicBlock* cur = builder_->GetInsertBlock();
+                cur && !blockTerminated(cur)) {
+                builder_->SetInsertPoint(cur);
                 builder_->CreateBr(condBB);
             }
 
+            loopCondStack_.pop_back();
+            loopEndStack_.pop_back();
+
             builder_->SetInsertPoint(endBB);
+            break;
+        }
+        case Stmt::Kind::BreakStmt: {
+            if (loopEndStack_.empty()) return;
+            builder_->CreateBr(loopEndStack_.back());
+            break;
+        }
+        case Stmt::Kind::ContinueStmt: {
+            if (loopCondStack_.empty()) return;
+            builder_->CreateBr(loopCondStack_.back());
             break;
         }
         case Stmt::Kind::BlockStmt: {
@@ -312,8 +324,10 @@ void IRGen::genExternFunction(ExternFunctionDecl* fn) {
     for (auto& p : fn->params)
         paramTypes.push_back(toLLVMType(p.type.kind, *context_));
     llvm::Type* retType = toLLVMType(fn->returnType.kind, *context_);
-    llvm::FunctionType* fnType = llvm::FunctionType::get(retType, paramTypes, false);
-    llvm::Function::Create(fnType, llvm::Function::ExternalLinkage, fn->name, module_.get());
+    llvm::FunctionType* fnType =
+        llvm::FunctionType::get(retType, paramTypes, fn->isVariadic);
+    llvm::Function::Create(fnType, llvm::Function::ExternalLinkage,
+                           fn->name, module_.get());
 }
 
 } // namespace myc

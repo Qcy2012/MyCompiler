@@ -48,6 +48,9 @@ const char* tokenKindName(TokenKind kind) {
         case TokenKind::KwString:  return "kw_string";
         case TokenKind::KwVoid:    return "kw_void";
         case TokenKind::KwExtern:  return "kw_extern";
+        case TokenKind::KwBreak:    return "kw_break";
+        case TokenKind::KwContinue: return "kw_continue";
+        case TokenKind::Ellipsis:   return "...";
         case TokenKind::EndOfFile: return "<eof>";
         case TokenKind::Unknown:   return "<unknown>";
     }
@@ -140,6 +143,8 @@ void Lexer::scanIdentifierOrKeyword(Token& tok) {
         {"string", TokenKind::KwString},
         {"void",   TokenKind::KwVoid},
         {"extern", TokenKind::KwExtern},
+        {"break",    TokenKind::KwBreak},
+        {"continue", TokenKind::KwContinue},
     };
 
     auto it = keywords.find(text);
@@ -248,6 +253,17 @@ void Lexer::scanOperatorOrPunct(Token& tok) {
         case ',': tok.kind = TokenKind::Comma; return;
         case ':': tok.kind = TokenKind::Colon; return;
         case ';': tok.kind = TokenKind::Semicolon; return;
+        case '.':
+            if (peek() == '.' && peek(1) == '.') {
+                advance();
+                advance();
+                tok.kind = TokenKind::Ellipsis;
+                return;
+            }
+            diag_.report(DiagLevel::Error, tok.loc,
+                         "unexpected character '.'");
+            tok.kind = TokenKind::Unknown;
+            return;
         default:
             diag_.report(DiagLevel::Error, tok.loc,
                          std::string("unexpected character: '") + c + "'");

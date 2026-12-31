@@ -1,0 +1,8 @@
+extern fn printf(format: string, ...) -> int;
+
+fn main() -> int {
+    let a = 3;
+    let b = 4;
+    printf("a=%d b=%d sum=%d\n", a, b, a + b);
+    return 0;
+}

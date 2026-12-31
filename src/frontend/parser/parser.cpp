@@ -126,7 +126,11 @@ DeclPtr Parser::parseExternDecl() {
 
     expect(TokenKind::LParen, "'('");
     if (!check(TokenKind::RParen)) {
-        do {
+        while (true) {
+            if (match(TokenKind::Ellipsis)) {
+                fn->isVariadic = true;
+                break;
+            }
             if (check(TokenKind::Ident)) {
                 Token p = advance();
                 Param param;
@@ -139,7 +143,8 @@ DeclPtr Parser::parseExternDecl() {
                 diag_.report(DiagLevel::Error, peek().loc, "expected parameter name");
                 break;
             }
-        } while (match(TokenKind::Comma));
+            if (!match(TokenKind::Comma)) break;
+        }
     }
     expect(TokenKind::RParen, "')'");
 
@@ -168,10 +173,20 @@ std::vector<StmtPtr> Parser::parseBlock() {
 
 StmtPtr Parser::parseStmt() {
     switch (peek().kind) {
-        case TokenKind::KwLet:    return parseLetStmt();
-        case TokenKind::KwReturn: return parseReturnStmt();
-        case TokenKind::KwIf:     return parseIfStmt();
-        case TokenKind::KwWhile:  return parseWhileStmt();
+        case TokenKind::KwLet:      return parseLetStmt();
+        case TokenKind::KwReturn:   return parseReturnStmt();
+        case TokenKind::KwIf:       return parseIfStmt();
+        case TokenKind::KwWhile:    return parseWhileStmt();
+        case TokenKind::KwBreak: {
+            Token kw = advance();
+            expect(TokenKind::Semicolon, "';'");
+            return std::make_unique<BreakStmt>(kw.loc);
+        }
+        case TokenKind::KwContinue: {
+            Token kw = advance();
+            expect(TokenKind::Semicolon, "';'");
+            return std::make_unique<ContinueStmt>(kw.loc);
+        }
         case TokenKind::LBrace: {
             auto loc = peek().loc;
             auto blk = std::make_unique<BlockStmt>(loc);

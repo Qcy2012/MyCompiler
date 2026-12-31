@@ -29,6 +29,7 @@ private:
 
     Diagnostics& diag_;
     ScopeStack scopes_;
+    int loopDepth_ = 0;
 };
 
 } // namespace myc

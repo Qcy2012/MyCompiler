@@ -40,6 +40,7 @@ void Sema::collectFunctions(const std::vector<DeclPtr>& decls) {
             sym.isFunction = true;
             sym.returnType = fn->returnType.kind;
             sym.loc = fn->loc;
+            sym.isVariadic = fn->isVariadic;
             for (auto& p : fn->params) {
                 sym.paramTypes.push_back(p.type.kind);
                 if (p.type.kind == TypeRef::Kind::Unknown)
@@ -141,7 +142,9 @@ void Sema::checkStmt(Stmt* s) {
             if (condType != TypeRef::Kind::Bool)
                 diag_.report(DiagLevel::Error, w->cond->loc,
                              "condition of 'while' must be bool");
+            ++loopDepth_;
             checkBlock(w->body);
+            --loopDepth_;
             break;
         }
         case Stmt::Kind::BlockStmt: {
@@ -152,6 +155,16 @@ void Sema::checkStmt(Stmt* s) {
         case Stmt::Kind::ExprStmt: {
             auto* e = static_cast<ExprStmt*>(s);
             checkExpr(e->expr.get());
+            break;
+        }
+        case Stmt::Kind::BreakStmt: {
+            if (loopDepth_ == 0)
+                diag_.report(DiagLevel::Error, s->loc, "'break' outside loop");
+            break;
+        }
+        case Stmt::Kind::ContinueStmt: {
+            if (loopDepth_ == 0)
+                diag_.report(DiagLevel::Error, s->loc, "'continue' outside loop");
             break;
         }
     }
@@ -216,13 +229,17 @@ TypeRef::Kind Sema::checkCall(CallExpr* call) {
         call->type.kind = TypeRef::Kind::Unknown;
         return call->type.kind;
     }
-    if (call->args.size() != sym->paramTypes.size()) {
+    size_t fixed = sym->paramTypes.size();
+    bool countOk = sym->isVariadic ? (call->args.size() >= fixed)
+                                   : (call->args.size() == fixed);
+    if (!countOk) {
         diag_.report(DiagLevel::Error, call->loc,
                      "function '" + call->callee + "' expects " +
-                     std::to_string(sym->paramTypes.size()) + " argument(s), got " +
-                     std::to_string(call->args.size()));
+                     std::to_string(fixed) + (sym->isVariadic ? "+" : "") +
+                     " argument(s), got " + std::to_string(call->args.size()));
     } else {
-        for (size_t i = 0; i < call->args.size(); ++i) {
+        size_t checkN = sym->isVariadic ? fixed : call->args.size();
+        for (size_t i = 0; i < checkN; ++i) {
             TypeRef::Kind at = checkExpr(call->args[i].get());
             TypeRef::Kind pt = sym->paramTypes[i];
             if (at != pt && !(isNumericType(at) && isNumericType(pt))) {
@@ -231,6 +248,9 @@ TypeRef::Kind Sema::checkCall(CallExpr* call) {
                              " type mismatch in call to '" + call->callee + "'");
             }
         }
+        // 变参部分仍需 checkExpr（推导类型）
+        for (size_t i = fixed; i < call->args.size(); ++i)
+            checkExpr(call->args[i].get());
     }
     call->type.kind = sym->returnType;
     return call->type.kind;

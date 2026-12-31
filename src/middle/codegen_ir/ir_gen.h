@@ -44,6 +44,9 @@ private:
     std::unique_ptr<llvm::Module> module_;
     std::unique_ptr<llvm::IRBuilder<>> builder_;
 
+    std::vector<llvm::BasicBlock*> loopCondStack_;
+    std::vector<llvm::BasicBlock*> loopEndStack_;
+
     // 当前正在生成的函数及其返回类型
     llvm::Function* currentFunction_ = nullptr;
     TypeRef::Kind currentReturnType_ = TypeRef::Kind::Void;

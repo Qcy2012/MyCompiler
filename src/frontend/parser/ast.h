@@ -85,7 +85,8 @@ struct CallExpr : Expr {
 
 struct Stmt {
     enum class Kind {
-        ExprStmt, LetStmt, AssignStmt, ReturnStmt, IfStmt, WhileStmt, BlockStmt
+        ExprStmt, LetStmt, AssignStmt, ReturnStmt, IfStmt, WhileStmt, BlockStmt,
+        BreakStmt, ContinueStmt
     };
     Kind kind;
     SourceLocation loc;
@@ -138,6 +139,14 @@ struct BlockStmt : Stmt {
     BlockStmt(SourceLocation l) : Stmt(Kind::BlockStmt, l) {}
 };
 
+struct BreakStmt : Stmt {
+    explicit BreakStmt(SourceLocation l) : Stmt(Kind::BreakStmt, l) {}
+};
+
+struct ContinueStmt : Stmt {
+    explicit ContinueStmt(SourceLocation l) : Stmt(Kind::ContinueStmt, l) {}
+};
+
 struct Param {
     std::string name;
     TypeRef type;
@@ -161,11 +170,11 @@ struct FunctionDecl : Decl {
         : Decl(Kind::Function, l), name(std::move(n)) {}
 };
 
-// extern fn name(...) -> type;  只声明，不提供函数体
 struct ExternFunctionDecl : Decl {
     std::string name;
     std::vector<Param> params;
     TypeRef returnType;
+    bool isVariadic = false;
     ExternFunctionDecl(SourceLocation l, std::string n)
         : Decl(Kind::ExternFunction, l), name(std::move(n)) {}
 };
