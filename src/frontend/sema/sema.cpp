@@ -147,6 +147,23 @@ void Sema::checkStmt(Stmt* s) {
             --loopDepth_;
             break;
         }
+        case Stmt::Kind::ForStmt: {
+            auto* f = static_cast<ForStmt*>(s);
+            scopes_.push();
+            if (f->init) checkStmt(f->init.get());
+            if (f->cond) {
+                TypeRef::Kind ct = checkExpr(f->cond.get());
+                if (ct != TypeRef::Kind::Bool)
+                    diag_.report(DiagLevel::Error, f->cond->loc,
+                                 "condition of 'for' must be bool");
+            }
+            if (f->update) checkStmt(f->update.get());
+            ++loopDepth_;
+            checkBlock(f->body);
+            --loopDepth_;
+            scopes_.pop();
+            break;
+        }
         case Stmt::Kind::BlockStmt: {
             auto* b = static_cast<BlockStmt*>(s);
             checkBlock(b->body);

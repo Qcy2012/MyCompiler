@@ -48,9 +48,10 @@ const char* tokenKindName(TokenKind kind) {
         case TokenKind::KwString:  return "kw_string";
         case TokenKind::KwVoid:    return "kw_void";
         case TokenKind::KwExtern:  return "kw_extern";
-        case TokenKind::KwBreak:    return "kw_break";
+        case TokenKind::KwBreak:   return "kw_break";
         case TokenKind::KwContinue: return "kw_continue";
-        case TokenKind::Ellipsis:   return "...";
+        case TokenKind::KwFor:     return "kw_for";
+        case TokenKind::Ellipsis:  return "...";
         case TokenKind::EndOfFile: return "<eof>";
         case TokenKind::Unknown:   return "<unknown>";
     }
@@ -145,6 +146,7 @@ void Lexer::scanIdentifierOrKeyword(Token& tok) {
         {"extern", TokenKind::KwExtern},
         {"break",    TokenKind::KwBreak},
         {"continue", TokenKind::KwContinue},
+        {"for",    TokenKind::KwFor},
     };
 
     auto it = keywords.find(text);

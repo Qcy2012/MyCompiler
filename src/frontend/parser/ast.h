@@ -86,7 +86,7 @@ struct CallExpr : Expr {
 struct Stmt {
     enum class Kind {
         ExprStmt, LetStmt, AssignStmt, ReturnStmt, IfStmt, WhileStmt, BlockStmt,
-        BreakStmt, ContinueStmt
+        BreakStmt, ContinueStmt, ForStmt,
     };
     Kind kind;
     SourceLocation loc;
@@ -145,6 +145,14 @@ struct BreakStmt : Stmt {
 
 struct ContinueStmt : Stmt {
     explicit ContinueStmt(SourceLocation l) : Stmt(Kind::ContinueStmt, l) {}
+};
+
+struct ForStmt : Stmt {
+    StmtPtr init;        // 可空：LetStmt 或 AssignStmt
+    ExprPtr cond;        // 可空：空表示永真
+    StmtPtr update;      // 可空：AssignStmt
+    std::vector<StmtPtr> body;
+    ForStmt(SourceLocation l) : Stmt(Kind::ForStmt, l) {}
 };
 
 struct Param {

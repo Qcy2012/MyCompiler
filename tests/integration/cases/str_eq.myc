@@ -1,0 +1,14 @@
+extern fn printf(format: string, ...) -> int;
+
+fn main() -> int {
+    let a = "hello";
+    let b = "hello";
+    let c = "world";
+    if (a == b) {
+        printf("a==b\n");
+    }
+    if (a != c) {
+        printf("a!=c\n");
+    }
+    return 0;
+}

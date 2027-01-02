@@ -1,5 +1,8 @@
 #include "middle/codegen_ir/ir_gen.h"
 
+#include <llvm/IR/Function.h>
+#include <llvm/IR/DerivedTypes.h>
+
 namespace myc {
 
 llvm::Value* IRGen::genBinary(BinaryExpr* b) {
@@ -38,9 +41,30 @@ llvm::Value* IRGen::genBinary(BinaryExpr* b) {
         case TokenKind::Ge:
             return isFloat ? builder_->CreateFCmpOGE(lhs, rhs) : builder_->CreateICmpSGE(lhs, rhs);
         case TokenKind::Eq:
-            return isFloat ? builder_->CreateFCmpOEQ(lhs, rhs) : builder_->CreateICmpEQ(lhs, rhs);
-        case TokenKind::Ne:
-            return isFloat ? builder_->CreateFCmpONE(lhs, rhs) : builder_->CreateICmpNE(lhs, rhs);
+        case TokenKind::Ne: {
+            if (lhs->getType()->isPointerTy() && rhs->getType()->isPointerTy()) {
+                llvm::Function* strcmpFn = module_->getFunction("strcmp");
+                if (!strcmpFn) {
+                    llvm::FunctionType* ft = llvm::FunctionType::get(
+                        llvm::Type::getInt32Ty(*context_),
+                        {llvm::PointerType::getUnqual(*context_),
+                         llvm::PointerType::getUnqual(*context_)},
+                        false);
+                    strcmpFn = llvm::Function::Create(
+                        ft, llvm::Function::ExternalLinkage, "strcmp", module_.get());
+                }
+                llvm::Value* cmp = builder_->CreateCall(strcmpFn, {lhs, rhs});
+                llvm::Constant* zero = llvm::ConstantInt::get(cmp->getType(), 0);
+                if (b->op == TokenKind::Eq)
+                    return builder_->CreateICmpEQ(cmp, zero);
+                return builder_->CreateICmpNE(cmp, zero);
+            }
+            if (b->op == TokenKind::Eq)
+                return isFloat ? builder_->CreateFCmpOEQ(lhs, rhs)
+                               : builder_->CreateICmpEQ(lhs, rhs);
+            return isFloat ? builder_->CreateFCmpONE(lhs, rhs)
+                           : builder_->CreateICmpNE(lhs, rhs);
+        }
         case TokenKind::AmpAmp:
             return builder_->CreateAnd(lhs, rhs);
         case TokenKind::PipePipe:

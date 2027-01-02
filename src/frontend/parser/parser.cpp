@@ -177,6 +177,7 @@ StmtPtr Parser::parseStmt() {
         case TokenKind::KwReturn:   return parseReturnStmt();
         case TokenKind::KwIf:       return parseIfStmt();
         case TokenKind::KwWhile:    return parseWhileStmt();
+        case TokenKind::KwFor:      return parseForStmt();
         case TokenKind::KwBreak: {
             Token kw = advance();
             expect(TokenKind::Semicolon, "';'");
@@ -248,6 +249,57 @@ StmtPtr Parser::parseWhileStmt() {
     expect(TokenKind::LParen, "'('");
     s->cond = parseExpr();
     expect(TokenKind::RParen, "')'");
+    s->body = parseBlock();
+    return s;
+}
+
+StmtPtr Parser::parseForStmt() {
+    Token kw = advance();  // for
+    auto s = std::make_unique<ForStmt>(kw.loc);
+    expect(TokenKind::LParen, "'('");
+
+    // init
+    if (!check(TokenKind::Semicolon)) {
+        if (check(TokenKind::KwLet)) {
+            Token letKw = advance();
+            if (!check(TokenKind::Ident)) {
+                diag_.report(DiagLevel::Error, peek().loc, "expected variable name");
+            } else {
+                Token name = advance();
+                TypeRef type{TypeRef::Kind::Unknown, name.loc};
+                if (match(TokenKind::Colon)) type = parseType();
+                expect(TokenKind::Assign, "'='");
+                auto init = parseExpr();
+                s->init = std::make_unique<LetStmt>(letKw.loc, name.text, type, std::move(init));
+            }
+        } else if (check(TokenKind::Ident) && peek(1).kind == TokenKind::Assign) {
+            Token name = advance();
+            Token op = advance();
+            auto value = parseExpr();
+            s->init = std::make_unique<AssignStmt>(op.loc, name.text, std::move(value));
+        }
+    }
+    expect(TokenKind::Semicolon, "';'");
+
+    // cond
+    if (!check(TokenKind::Semicolon)) {
+        s->cond = parseExpr();
+    }
+    expect(TokenKind::Semicolon, "';'");
+
+    // update
+    if (!check(TokenKind::RParen)) {
+        if (check(TokenKind::Ident) && peek(1).kind == TokenKind::Assign) {
+            Token name = advance();
+            Token op = advance();
+            auto value = parseExpr();
+            s->update = std::make_unique<AssignStmt>(op.loc, name.text, std::move(value));
+        } else {
+            diag_.report(DiagLevel::Error, peek().loc, "expected assignment in for-update");
+        }
+    }
+    expect(TokenKind::RParen, "')'");
+
     s->body = parseBlock();
     return s;
 }

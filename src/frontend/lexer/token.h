@@ -10,7 +10,7 @@ namespace myc {
 enum class TokenKind {
     IntLit, FloatLit, StringLit, Ident,
 
-    KwFn, KwLet, KwIf, KwElse, KwWhile, KwReturn,
+    KwFn, KwLet, KwIf, KwElse, KwWhile, KwFor, KwReturn,
     KwBreak, KwContinue,
     KwInt, KwFloat, KwBool, KwTrue, KwFalse,
     KwString, KwVoid, KwExtern,

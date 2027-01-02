@@ -34,6 +34,7 @@ private:
     StmtPtr parseIfStmt();
     StmtPtr parseWhileStmt();
     StmtPtr parseExprStmt();
+    StmtPtr parseForStmt();
 
     ExprPtr parseExpr(int minPrec = 0);
     ExprPtr parseUnary();

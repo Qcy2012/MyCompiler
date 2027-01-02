@@ -249,6 +249,48 @@ void IRGen::genStmt(Stmt* s) {
             builder_->SetInsertPoint(endBB);
             break;
         }
+        case Stmt::Kind::ForStmt: {
+            auto* f = static_cast<ForStmt*>(s);
+            if (f->init) genStmt(f->init.get());
+
+            llvm::Function* func = currentFunction_;
+            llvm::BasicBlock* condBB = llvm::BasicBlock::Create(*context_, "for.cond", func);
+            llvm::BasicBlock* bodyBB = llvm::BasicBlock::Create(*context_, "for.body", func);
+            llvm::BasicBlock* stepBB = llvm::BasicBlock::Create(*context_, "for.step", func);
+            llvm::BasicBlock* endBB  = llvm::BasicBlock::Create(*context_, "for.end", func);
+
+            builder_->CreateBr(condBB);
+
+            builder_->SetInsertPoint(condBB);
+            if (f->cond) {
+                llvm::Value* cond = genExpr(f->cond.get());
+                if (!cond) { builder_->CreateUnreachable(); return; }
+                builder_->CreateCondBr(cond, bodyBB, endBB);
+            } else {
+                builder_->CreateBr(bodyBB);
+            }
+
+            loopCondStack_.push_back(stepBB);   // continue 跳到 step
+            loopEndStack_.push_back(endBB);
+
+            builder_->SetInsertPoint(bodyBB);
+            genBlock(f->body);
+            if (llvm::BasicBlock* cur = builder_->GetInsertBlock();
+                cur && !blockTerminated(cur)) {
+                builder_->SetInsertPoint(cur);
+                builder_->CreateBr(stepBB);
+            }
+
+            loopCondStack_.pop_back();
+            loopEndStack_.pop_back();
+
+            builder_->SetInsertPoint(stepBB);
+            if (f->update) genStmt(f->update.get());
+            if (!blockTerminated(stepBB)) builder_->CreateBr(condBB);
+
+            builder_->SetInsertPoint(endBB);
+            break;
+        }
         case Stmt::Kind::BreakStmt: {
             if (loopEndStack_.empty()) return;
             builder_->CreateBr(loopEndStack_.back());
